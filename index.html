@@ -1647,6 +1647,7 @@ function pushMaster(rec){
       driverNotes.push('Confirm: '+typeLabel+' — App:'+c.expected+' Physical:'+c.scanned);
     });
   }
+  if(rec.qtyAdjust)driverNotes.push(rec.qtyAdjust);
   // Count how many loads this loader has completed today (including this one)
   var todayStr=new Date().toLocaleDateString('en-US');
   var loaderToday=m.filter(function(x){
@@ -1683,6 +1684,7 @@ var POWER_AUTOMATE_URL='https://defaultf2f65ec44d9049b5b2bb2dae6f6348.35.environ
 
 function toggleMultiStop(){
   multiStop=!multiStop;
+  setTimeout(function(){try{soEntries.forEach(function(e,i){renderSOStatus(i);});updateSOSummary();}catch(_e){}},0);
   var tog=document.getElementById('multiStopToggle');
   var knob=document.getElementById('multiStopKnob');
   var lbl=document.getElementById('multiStopLabel');
@@ -2580,6 +2582,37 @@ function cancelLoadBOL(){
 
 // ── MULTI-SO ENTRY MANAGEMENT ──
 var soEntries=[];
+var soQty={}, soQtyEditing=-1;
+function _soBtn(lbl,fn){return '<button type="button" onclick="'+fn+'" style="width:30px;height:30px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font-size:16px;cursor:pointer;padding:0;line-height:1;">'+lbl+'</button>';}
+function renderSOStatus(idx){
+  var st=document.getElementById('soStatus_'+idx),e=soEntries[idx];
+  if(!st||!e||!e.valid)return;
+  var so=e.so,sys=_palCount(so);
+  if(multiStop){st.innerHTML='<span style="color:#34d399;">✔ '+sys+' pallets</span>';return;}
+  var n=(soQty[so]!=null)?soQty[so]:sys;
+  var d=n-sys,col=d>0?'#60a5fa':(d<0?'#f59e0b':'#34d399');
+  var dtxt=d>0?' (+'+d+')':(d<0?' ('+d+')':'');
+  var sub='<div style="font-size:11px;margin-top:3px;text-align:right;color:rgba(255,255,255,.5);">';
+  if(soQtyEditing===idx){
+    st.innerHTML='<div style="display:flex;align-items:center;gap:4px;justify-content:flex-end;">'+_soBtn('−','soQtyStep('+idx+',-1)')
+      +'<span style="min-width:28px;text-align:center;font-size:15px;font-weight:700;color:'+col+';">'+n+'</span>'+_soBtn('+','soQtyStep('+idx+',1)')+'</div>'
+      +sub+'System: '+sys+' · <a onclick="soQtyDone()" style="color:#60a5fa;cursor:pointer;">Done</a>'
+      +(d!==0?' · <a onclick="soQtyReset('+idx+')" style="color:#60a5fa;cursor:pointer;">Reset</a>':'')+'</div>';
+  } else {
+    st.innerHTML='<span onclick="soQtyOpen('+idx+')" style="cursor:pointer;color:'+col+';white-space:nowrap;" title="Tap to edit quantity">✔ '+n+' pallets'+dtxt+' ✎</span>'
+      +(d!==0?sub+'System: '+sys+'</div>':'');
+  }
+}
+function soQtyOpen(idx){var old=soQtyEditing;soQtyEditing=idx;if(old>=0&&old!==idx)renderSOStatus(old);renderSOStatus(idx);}
+function soQtyStep(idx,dlt){
+  var e=soEntries[idx];if(!e||!e.valid)return;
+  var sys=_palCount(e.so),n=(soQty[e.so]!=null?soQty[e.so]:sys)+dlt;
+  if(n<1)n=1;
+  if(n===sys)delete soQty[e.so];else soQty[e.so]=n;
+  renderSOStatus(idx);updateSOSummary();
+}
+function soQtyReset(idx){var e=soEntries[idx];if(!e)return;delete soQty[e.so];soQtyEditing=-1;renderSOStatus(idx);updateSOSummary();}
+function soQtyDone(){var i=soQtyEditing;soQtyEditing=-1;if(i>=0)renderSOStatus(i);}
 function addSOEntry(){
   var wrap=document.getElementById('soEntriesWrap');
   if(!wrap)return;
@@ -2634,12 +2667,13 @@ function onSOInput(idx){
   }
   inp.value=val;
   var valid=DB[val]&&DB[val].length>0;
+  var _prevSO=soEntries[idx]?soEntries[idx].so:'';
+  if(_prevSO&&_prevSO!==val){delete soQty[_prevSO];if(soQtyEditing===idx)soQtyEditing=-1;}
   soEntries[idx]={el:soEntries[idx]?soEntries[idx].el:inp.parentNode,so:val,valid:valid};
   if(st){
     if(!val){st.textContent='';}
     else if(valid){
-      var _ids={};DB[val].forEach(function(r){_ids[r.id]=true;});var cnt=Object.keys(_ids).length;
-      st.innerHTML='<span style="color:#34d399;">✔ '+cnt+' pallets</span>';
+      renderSOStatus(idx);
     } else {
       st.innerHTML='<span style="color:#f87171;">Not found</span>';
     }
@@ -2658,23 +2692,26 @@ function updateSOSummary(){
     group.forEach(function(s){
       if(allSOs.indexOf(s)<0&&DB[s]&&DB[s].length>0){
         allSOs.push(s);
-        totalPallets+=_palCount(s);
+        totalPallets+=(!multiStop&&soQty[s]!=null)?soQty[s]:_palCount(s);
       }
     });
   });
   if(allSOs.length===0){box.style.display='none';return;}
   box.style.display='block';
   var html='';
+  var _sysTotal=0;
   allSOs.forEach(function(s){
     var dest=getSODest(s);
-    var cnt=_palCount(s);
+    var _sys=_palCount(s);_sysTotal+=_sys;
+    var cnt=(!multiStop&&soQty[s]!=null)?soQty[s]:_sys;
+    var _dd=cnt-_sys;
     html+='<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;color:rgba(255,255,255,.7);">'
       +'<span>SO '+s+(dest?' — '+dest:'')+'</span>'
-      +'<span style="color:#34d399;">'+cnt+' pallets</span></div>';
+      +'<span style="color:'+(_dd>0?'#60a5fa':(_dd<0?'#f59e0b':'#34d399'))+';">'+cnt+' pallets'+(_dd>0?' (+'+_dd+')':(_dd<0?' ('+_dd+')':''))+'</span></div>';
   });
   list.innerHTML=html;
   tot.innerHTML='<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;border-top:1px solid rgba(5,150,105,.3);margin-top:8px;padding-top:8px;">'
-    +'<span>Total</span><span style="color:#34d399;">'+totalPallets+' pallets</span></div>';
+    +'<span>Total</span><span style="color:#34d399;">'+totalPallets+' pallets'+(totalPallets!==_sysTotal?' <span style="font-weight:400;color:rgba(255,255,255,.5);">(system '+_sysTotal+')</span>':'')+'</span></div>';
 }
 
 // ── START LOAD ──
@@ -2755,13 +2792,25 @@ function startLoad(){
   }
 
   var sidVal=document.getElementById('inpBOL')?document.getElementById('inpBOL').value.trim():'';
+  var _qtyDelta=0,_qtyParts=[],_qtySeen={};
+  if(!multiStop){
+    soEntries.forEach(function(e){
+      if(!e||!e.valid||_qtySeen[e.so])return;_qtySeen[e.so]=true;
+      var _sy=_palCount(e.so);
+      if(soQty[e.so]!=null&&soQty[e.so]!==_sy){_qtyDelta+=soQty[e.so]-_sy;_qtyParts.push('SO '+e.so+' '+_sy+'→'+soQty[e.so]);}
+    });
+  }
+  var _poolUnique={};pool.forEach(function(p){if(!p._prevStop)_poolUnique[p.id]=true;});
+  var _qtyTarget=_qtyParts.length?Math.max(1,Object.keys(_poolUnique).length+_qtyDelta):null;
   G={door:door,trailer:trailer,loader:selLoader,shift:selShift,carga:loadLabel,
      sid:sidVal,
      startTime:new Date(),wrongScans:0,allLog:[],
      soList:soList,curSO:curSO,
      pallets:pool,scanLog:[],
-     driverCount:_pendingDriverCount||null};
+     driverCount:_qtyTarget||_pendingDriverCount||null,
+     qtyAdjust:_qtyParts.length?'Qty adjusted by loader: '+_qtyParts.join('; '):''};
   _pendingDriverCount=null; // reset after consuming
+  soQty={};soQtyEditing=-1;
 
   goView('scan');
   initScan();
@@ -3344,7 +3393,7 @@ function doConfirmFinal(){
     carga:G.carga,loader:G.loader,shift:G.shift,
     startTime:G.startTime,endTime:new Date(),
     loaded:ld,total:totalPals,wrongScans:G.wrongScans,
-    result:res,confirmLog:G.confirmLog||[],
+    result:res,confirmLog:G.confirmLog||[],qtyAdjust:G.qtyAdjust||'',
     multiStop:false,
     bolStops:(_bolScans&&_bolScans.length)?_bolScans.slice():[],
     pallets:G.pallets.slice(),scanLog:(G.allLog||[]).slice()
@@ -3397,7 +3446,7 @@ function doConfirm(){
     startTime:G.startTime,endTime:new Date(),
     loaded:ld,total:totalPals,wrongScans:G.wrongScans,
     result:res,
-    confirmLog:G.confirmLog||[],
+    confirmLog:G.confirmLog||[],qtyAdjust:G.qtyAdjust||'',
     multiStop:multiStop||false,
     _stopRecord:multiStop?true:false,
     bolStops:(_bolScans&&_bolScans.length)?_bolScans.slice():[],
@@ -3419,6 +3468,7 @@ function doConfirm(){
     var driverNotes=[];
     driverOverrides.forEach(function(d){driverNotes.push('Driver added: '+d.palletId+(d.physicalLabelId?' Label:'+d.physicalLabelId:''));});
     if(confirmSummary)driverNotes.push('Confirm log: '+confirmSummary);
+    if(snap.qtyAdjust)driverNotes.push(snap.qtyAdjust);
     // Start time formatted
     var st=snap.startTime instanceof Date?snap.startTime:new Date(snap.startTime);
     var timeStr=st.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});
@@ -3473,6 +3523,7 @@ function doConfirm(){
   })({startTime:G.startTime,door:G.door,trailer:G.trailer,sid:G.sid||'',order:G.curSO,carga:G.carga,
       loader:G.loader,shift:G.shift,total:totalPals,loaded:ld,result:res,
       wrongScans:G.wrongScans,confirmLog:G.confirmLog||[],pallets:G.pallets.slice(),
+      qtyAdjust:G.qtyAdjust||'',
       bolStops:(_bolScans&&_bolScans.length)?_bolScans.slice():[]});
   // end if(!multiStop)
   toast('\u2713 Load '+mid+' saved \u2014 '+getMaster().length+' total records','tok');
