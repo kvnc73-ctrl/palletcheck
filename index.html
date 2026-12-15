@@ -1958,6 +1958,20 @@ function getSODest(so){
 // Holds the pending load waiting for driver confirmation
 var _pendingLoad=null;
 
+// Put a Sales Order into the multi-SO list (first empty row; adds a row if none is free)
+function fillSOEntry(so){
+  if(!so)return;
+  for(var k=0;k<soEntries.length;k++){if(soEntries[k]&&soEntries[k].so===so)return;}
+  var idx=-1;
+  for(var i=0;i<soEntries.length;i++){
+    var el=document.getElementById('soEntry_'+i);
+    if(el&&!el.value.trim()){idx=i;break;}
+  }
+  if(idx<0){addSOEntry();idx=soEntries.length-1;}
+  var inp=document.getElementById('soEntry_'+idx);
+  if(inp){inp.value=so;onSOInput(idx);}
+}
+
 function onBOLInput(){
   var v=document.getElementById('inpBOL').value.trim();
   var st=document.getElementById('bolStatus');
@@ -1975,9 +1989,8 @@ function onBOLInput(){
     else{for(var _so in DB){var _pals=DB[_so];for(var _pi=0;_pi<_pals.length;_pi++){if(String(_pals[_pi].id)===v||String(_pals[_pi].id)===num2){soKey2=_so;break;}}if(soKey2)break;}}
     if(soKey2){
       st.innerHTML='<span style="color:rgba(245,158,11,.8);">⚠ Drop Trailer — SO <strong>'+soKey2+'</strong> found in Sales Order History (no Dock Activity loaded).<br>'
-        +'<span style="font-size:11px;opacity:.85;">Enter SO <strong>'+soKey2+'</strong> using <em>+ Add Another Sales Order</em> to continue.</span></span>';
-      var _inpSO2=document.getElementById('inpSO');
-      if(_inpSO2&&!_inpSO2.value.trim()){_inpSO2.value=soKey2;_inpSO2.dispatchEvent(new Event('input'));}
+        +'<span style="font-size:11px;opacity:.85;">✔ SO <strong>'+soKey2+'</strong> added automatically. Enter Door and Trailer manually. Use <em>+ Add Another Sales Order</em> for more SOs.</span></span>';
+      fillSOEntry(soKey2);
     } else {
       st.innerHTML='<span style="color:rgba(245,158,11,.8);">⚠ No Dock Activity loaded — enter SOs manually or load the file in Admin.</span>';
     }
@@ -2042,10 +2055,9 @@ function lookupBOL(){
     // Drop trailer — in Sales Order History but not in Dock Activity (BOL done outside Blujet)
     // Auto-fill the SO so the user can proceed with + Add Another Sales Order
     st.innerHTML='<span style="color:rgba(245,158,11,.8);">⚠ Drop Trailer — SO <strong>'+found.so+'</strong> found in Sales Order History but not in Dock Activity.<br>'
-      +'<span style="font-size:11px;opacity:.85;">Enter SO <strong>'+found.so+'</strong> below using <em>+ Add Another Sales Order</em> to continue.</span></span>';
-    // Auto-populate the SO field if it's empty
-    var _inpSO=document.getElementById('inpSO');
-    if(_inpSO&&!_inpSO.value.trim()){_inpSO.value=found.so;_inpSO.dispatchEvent(new Event('input'));}
+      +'<span style="font-size:11px;opacity:.85;">✔ SO <strong>'+found.so+'</strong> added automatically below. Enter Door and Trailer manually. Use <em>+ Add Another Sales Order</em> for more SOs.</span></span>';
+    // Auto-populate the first empty Sales Order row (multi-SO list)
+    fillSOEntry(found.so);
     return;
   }
   // Show confirmation card
@@ -2165,32 +2177,34 @@ var msOrderSOList=[]; // SO list for the full order, set at first start loading 
 var msOrderTotalCount=0; // unique pallet IDs in the full order (set at Stop 1 pool build)
 
 // ── MULTI-STOP HELPERS ──
-function msFinishTrailer(stopCount,totalLoaded){
+function msFinishTrailer(stopCount,totalLoaded,gSnap){
+  // gSnap is the captured G data before G was cleared — use it instead of G (which may be null)
+  var _G=gSnap||(G||null);
   var trailerLabel=multiStopTrailer;
   // ── CONSOLIDATED MASTER RECORD ──
-  // Build complete pallet list: previous stops from msLoadedByStop, current stop from G.pallets
+  // Build complete pallet list: previous stops from msLoadedByStop, current stop from gSnap.pallets
   var _allPallets=[];
-  if(G&&G.pallets){
+  if(_G&&_G.pallets){
     // Collect all pallets (prev stops marked _prevStop:true + current stop)
     // Force status = LOADED for all pallets in loaded IDs
     var _allIds={};
     msLoadedByStop.forEach(function(s){Object.keys(s.loadedIds||{}).forEach(function(id){_allIds[id]=true;});});
-    G.pallets.forEach(function(p){if(p.status==='LOADED'&&!p._prevStop)_allIds[p.id]=true;});
+    _G.pallets.forEach(function(p){if(p.status==='LOADED'&&!p._prevStop)_allIds[p.id]=true;});
     // Rebuild pallets with correct LOADED status
-    G.pallets.forEach(function(p){
+    _G.pallets.forEach(function(p){
       var pc=JSON.parse(JSON.stringify(p));
       pc.status=_allIds[p.id]?'LOADED':'PENDING';
       _allPallets.push(pc);
     });
   }
   var _consolidatedTotal=msStops.reduce(function(a,s){return a+s.qty;},0)||totalLoaded;
-  var _consolidatedSOs=(msOrderSOList&&msOrderSOList.length)?msOrderSOList.join(', '):(G&&G.curSO?G.curSO:'');
+  var _consolidatedSOs=(msOrderSOList&&msOrderSOList.length)?msOrderSOList.join(', '):(_G&&_G.curSO?_G.curSO:'');
   var _consolidatedBOLs=(_bolScans&&_bolScans.length)?_bolScans.slice():[];
-  var _consolidatedStart=(G&&G.startTime)?G.startTime:new Date();
-  var _consolidatedCarga=multiStopCarga||(G&&G.carga?G.carga:'');
+  var _consolidatedStart=(_G&&_G.startTime)?_G.startTime:new Date();
+  var _consolidatedCarga=multiStopCarga||(_G&&_G.carga?_G.carga:'');
   // Use saved globals — G may be null at this point (cleared before msFinishTrailer call)
-  var _consolidatedSID=multiStopSID||(G&&G.sid?G.sid:'');
-  var _consolidatedDoor=multiStopDoor||(G&&G.door?G.door:'');
+  var _consolidatedSID=multiStopSID||(_G&&_G.sid?_G.sid:'');
+  var _consolidatedDoor=multiStopDoor||(_G&&_G.door?_G.door:'');
   pushMaster({
     sid:_consolidatedSID,
     door:_consolidatedDoor,
@@ -2203,7 +2217,7 @@ function msFinishTrailer(stopCount,totalLoaded){
     endTime:new Date(),
     loaded:totalLoaded,
     total:_consolidatedTotal,
-    wrongScans:(G&&G.wrongScans)?G.wrongScans:0,
+    wrongScans:(_G&&_G.wrongScans)?_G.wrongScans:0,
     result:totalLoaded>=_consolidatedTotal?'COMPLETE':'PARTIAL',
     confirmLog:[],
     multiStop:true,
@@ -2214,7 +2228,7 @@ function msFinishTrailer(stopCount,totalLoaded){
     }).join(' | '),
     bolStops:_consolidatedBOLs,
     pallets:_allPallets,
-    scanLog:(G&&G.allLog)?G.allLog.slice():[]
+    scanLog:(_G&&_G.allLog)?_G.allLog.slice():[]
   });
   // Send consolidated record to SharePoint
   (function(){
@@ -2238,8 +2252,7 @@ function msFinishTrailer(stopCount,totalLoaded){
       driverNotes:'Multi-stop: '+(_last.msStopBreakdown||''),
       driverOverridesCount:0,driverOverrides:[],
       multiStop:true,
-      bolStops:_last.bolStops||[],
-      bolStopsCount:(_last.bolStops||[]).length,
+      bolCount:(_last.bolStops||[]).length,
       bolStopsSummary:(_last.bolStops||[]).map(function(s){return s.position+': '+s.bol;}).join(' | '),
       pallets:(_last.pallets||[]).map(function(p){
         return{palletId:p.id,physicalLabelId:p._physicalLabelId||'',sku:p.sku||'',
@@ -2608,6 +2621,17 @@ function onSOInput(idx){
   var st=document.getElementById('soStatus_'+idx);
   if(!inp)return;
   var val=inp.value.trim().toUpperCase();
+  // Scanned pallet barcode (e.g. 23PLT2043087) -> resolve to its Sales Order
+  if(val&&!DB[val]&&/PLT/.test(val)){
+    var _hitSO=null;
+    for(var _so in DB){var _pl=DB[_so];for(var _pi=0;_pi<_pl.length;_pi++){if(String(_pl[_pi].id).toUpperCase()===val){_hitSO=_so;break;}}if(_hitSO)break;}
+    if(_hitSO){
+      var _dup=false;
+      for(var _k=0;_k<soEntries.length;_k++){if(_k!==idx&&soEntries[_k]&&soEntries[_k].so===_hitSO)_dup=true;}
+      if(_dup){inp.value='';val='';toast('SO '+_hitSO+' already added','twarn');}
+      else{val=_hitSO;toast('Pallet '+inp.value.trim().toUpperCase()+' → SO '+_hitSO,'tinfo');}
+    }
+  }
   inp.value=val;
   var valid=DB[val]&&DB[val].length>0;
   soEntries[idx]={el:soEntries[idx]?soEntries[idx].el:inp.parentNode,so:val,valid:valid};
@@ -3421,8 +3445,7 @@ function doConfirm(){
       driverOverridesCount:driverOverrides.length,
       driverOverrides:driverOverrides,
       multiStop:multiStop||false,
-      bolStops:(snap.bolStops&&snap.bolStops.length)?snap.bolStops:[],
-      bolStopsCount:(snap.bolStops&&snap.bolStops.length)||0,
+      bolCount:(snap.bolStops&&snap.bolStops.length)||0,
       bolStopsSummary:(snap.bolStops&&snap.bolStops.length)
         ?snap.bolStops.map(function(s){return s.position+': '+s.bol;}).join(' | ')
         :'',
@@ -3471,9 +3494,10 @@ function doConfirm(){
     var _pendingLeft=_totalInOrder-_totalLoaded;
 
     if(_pendingLeft<=0){
-      // Order complete \u2014 clear G then finish
+      // Order complete \u2014 capture G data before clearing, then finish
+      var _gSnap=G?{pallets:G.pallets.slice(),startTime:G.startTime,allLog:G.allLog?G.allLog.slice():[],carga:G.carga,sid:G.sid,door:G.door,wrongScans:G.wrongScans||0}:null;
       G=null;
-      msFinishTrailer(_doneStopNum,_totalLoaded);
+      msFinishTrailer(_doneStopNum,_totalLoaded,_gSnap);
     } else {
       // Still pallets remaining \u2014 keep G alive, msStartNextStop will rebuild pallets
       multiStopLoadNum++;
