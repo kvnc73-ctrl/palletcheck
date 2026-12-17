@@ -757,6 +757,16 @@ tbody td{padding:10px 16px;font-size:12px;color:var(--t1);}
   cursor:pointer;transition:all .2s;
 }
 .btn-save:hover{background:var(--navy3);}
+/* Modal must scroll on small screens (scanner) and keep the buttons reachable */
+.modal{max-height:92vh;max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
+.modal-btns{position:sticky;bottom:0;background:#fff;padding:12px 0;z-index:2;box-shadow:0 -8px 8px -8px rgba(0,0,0,.18);}
+@media(max-width:700px){
+  .modal{padding:16px 14px 0;width:94%;}
+  .modal-icon{display:none;}
+  .modal-sub{margin-bottom:12px;}
+  .modal-summ{padding:10px 12px;margin-bottom:10px;}
+  .miss-box{max-height:90px;margin-bottom:10px;}
+}
 
 /* Toast */
 #toast{
@@ -2972,6 +2982,13 @@ function countTotalUnique(){
 }
 // \u2500\u2500 TARGET HELPER \u2500\u2500
 // Priority: 1) driver override  2) current stop qty  3) manifest count
+// Loader lowered the quantity and the target was met: pallets still PENDING are not missing,
+// they are just not part of this load. Leave them out of the saved record; the difference is only a note.
+function _savePallets(ld,target){
+  var arr=G.pallets.slice();
+  if(G&&G.qtyAdjust&&!multiStop&&ld>=target)arr=arr.filter(function(p){return p.status!=='PENDING';});
+  return arr;
+}
 function getLoadTarget(){
   if(G&&G.driverCount)return G.driverCount;
   if(multiStop&&Array.isArray(msStops)&&msStops.length){
@@ -3336,6 +3353,8 @@ function openModal(){
     G.pallets.forEach(function(p){if(p.status==='PENDING'&&!missIds[p.id]){missIds[p.id]=true;miss.push(p);}});
   }
   var el=Math.round((new Date()-G.startTime)/60000),ok=ld>=target;
+  var _qtyNote=(G.qtyAdjust&&!multiStop)?G.qtyAdjust.replace('Qty adjusted by loader: ',''):'';
+  if(_qtyNote&&ok)miss=[];
   function mr(k,v,c){return '<div class="mrow"><span class="mk">'+k+'</span><span class="mv '+(c||'')+'" >'+v+'</span></div>';}
   var stopsNote='';
   if(multiStop&&Array.isArray(msStops)&&msStops.length){
@@ -3359,6 +3378,7 @@ function openModal(){
     mr('Sales Order',(G.soList&&G.soList.length>1?G.soList.join(' + '):G.curSO))+
     mr('Load #',G.carga,'gold')+mr('Loader',G.loader)+mr('Shift',G.shift)+mr('Duration',el+' min')+
     mr('Pallets',ld+' / '+target+(stopsNote),ok?'ok':'warn')+
+    (_qtyNote?mr('Qty adjusted',_qtyNote,'gold'):'')+
     mr('Wrong scans',G.wrongScans,G.wrongScans?'bad':'ok')+
     mr('Result',ok?'\u2714 COMPLETE':'\u26A0 PARTIAL',ok?'ok':'warn');
   var mb=document.getElementById('missBox');
@@ -3396,7 +3416,7 @@ function doConfirmFinal(){
     result:res,confirmLog:G.confirmLog||[],qtyAdjust:G.qtyAdjust||'',
     multiStop:false,
     bolStops:(_bolScans&&_bolScans.length)?_bolScans.slice():[],
-    pallets:G.pallets.slice(),scanLog:(G.allLog||[]).slice()
+    pallets:_savePallets(ld,totalPals),scanLog:(G.allLog||[]).slice()
   });
   toast('✓ Load saved — '+getMaster().length+' total records','tok');
   // Save loader & shift
@@ -3450,7 +3470,7 @@ function doConfirm(){
     multiStop:multiStop||false,
     _stopRecord:multiStop?true:false,
     bolStops:(_bolScans&&_bolScans.length)?_bolScans.slice():[],
-    pallets:G.pallets.slice(),scanLog:G.allLog.slice()
+    pallets:_savePallets(ld,totalPals),scanLog:G.allLog.slice()
   });
   // \u2500\u2500 Auto-save to SharePoint via Power Automate \u2500\u2500
   // Skip webhook for intermediate multi-stop records \u2014 msFinishTrailer() sends the consolidated one
@@ -3522,7 +3542,7 @@ function doConfirm(){
     }).catch(function(){toast('SharePoint offline \u2014 local record kept','twarn');});
   })({startTime:G.startTime,door:G.door,trailer:G.trailer,sid:G.sid||'',order:G.curSO,carga:G.carga,
       loader:G.loader,shift:G.shift,total:totalPals,loaded:ld,result:res,
-      wrongScans:G.wrongScans,confirmLog:G.confirmLog||[],pallets:G.pallets.slice(),
+      wrongScans:G.wrongScans,confirmLog:G.confirmLog||[],pallets:_savePallets(ld,totalPals),
       qtyAdjust:G.qtyAdjust||'',
       bolStops:(_bolScans&&_bolScans.length)?_bolScans.slice():[]});
   // end if(!multiStop)
